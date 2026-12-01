@@ -1,0 +1,45 @@
+# MDCE-YOLO yaml configuration
+# Paper: MDCE-YOLO: Multi-Dimensional Collaborative Enhanced YOLO for Small-Object Detection in Remote Sensing Images
+nc: 80  # number of classes, modify according to dataset
+scales:
+  # [depth, width, max_channels] consistent with yolov10s-s
+  s: [0.33, 0.50, 1024]
+
+backbone:
+  # [from, repeats, module, args]
+  # step 1: Patch Partition + Linear Embedding (Swin-like input stem)
+  - [-1, 1, PatchPartition, [4]]          # 0-P2/4, stride=4
+  - [-1, 1, LinearEmbedding, [64]]        # 1
+
+  # ESTB-1 window=7, heads=4
+  - [-1, 1, ESTB, [64, 7, 4]]             # 2-P2/4
+  - [-1, 1, PatchMerging, [128]]          # 3-P3/8
+
+  # ESTB-2 window=7, heads=8
+  - [-1, 1, ESTB, [128, 7, 8]]            # 4-P3/8
+  - [-1, 1, PatchMerging, [256]]          # 5-P4/16
+
+  # ESTB-3 window=7, heads=16
+  - [-1, 1, ESTB, [256, 7, 16]]           # 6-P4/16
+  - [-1, 1, PatchMerging, [512]]          # 7-P5/32
+
+  # DMR replace original PSA, memory_tensors=2, num_tab=4
+  - [-1, 1, DMR, [512, 2, 4]]             # 8
+  - [-1, 1, SPPF, [512, 5]]               # 9
+
+# Neck: use CFM for cross-scale adaptive fusion instead of Concat + C2f/C2fCIB
+head:
+  # top-down path
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]]          # 10
+  - [[-1, 6], 1, CFM, [256]]                            # 11 fuse backbone P4, out P4
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]]          # 12
+  - [[-1, 4], 1, CFM, [128]]                            # 13 fuse backbone P3, out P3
+
+  # bottom-down path
+  - [-1, 1, SCDown, [128, 3, 2]]                        # 14
+  - [[-1, 11], 1, CFM, [256]]                           # 15 fuse P4
+  - [-1, 1, SCDown, [256, 3, 2]]                        # 16
+  - [[-1, 9], 1, CFM, [512]]                            # 17 fuse P5
+
+  # v10Detect receive P2(P3), P3(P4), P4(P5) feature maps: index [13, 15, 17]
+  - [[13, 15, 17], 1, v10Detect, [nc]]
